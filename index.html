@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Cue · Teleprompter</title>
+
+<!-- PWA -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cue">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============================================================
+     VIEW: LIBRARY (home)
+     ============================================================ -->
+<section id="view-library" class="view">
+  <header class="topbar">
+    <div class="brand"><span class="brand-cue"></span>Cue</div>
+    <div class="topbar-actions">
+      <button class="btn ghost" id="btn-pair">Remote</button>
+      <button class="btn ghost" id="btn-settings">Settings</button>
+      <button class="btn ghost" id="btn-import">Import .txt</button>
+      <button class="btn primary" id="btn-new">New script</button>
+    </div>
+  </header>
+
+  <main class="library-wrap">
+    <div id="library-empty" class="empty hidden">
+      <div class="empty-cue"></div>
+      <h2>No scripts yet</h2>
+      <p>Write a new script, or import a .txt file that holds several scripts at once.</p>
+      <div class="empty-actions">
+        <button class="btn primary" data-action="new">New script</button>
+        <button class="btn" data-action="import">Import .txt</button>
+      </div>
+    </div>
+    <ul id="library-list" class="library"></ul>
+  </main>
+
+  <input type="file" id="file-input" accept=".txt,text/plain" hidden>
+</section>
+
+<!-- ============================================================
+     VIEW: EDITOR
+     ============================================================ -->
+<section id="view-editor" class="view hidden">
+  <header class="topbar">
+    <button class="btn ghost" id="editor-back">‹ Library</button>
+    <div class="topbar-actions">
+      <span id="editor-count" class="mono muted"></span>
+      <button class="btn primary" id="editor-save">Save</button>
+    </div>
+  </header>
+  <main class="editor-wrap">
+    <input id="editor-title" class="editor-title" type="text" placeholder="Script title" autocomplete="off">
+    <textarea id="editor-body" class="editor-body" placeholder="Paste or type your script here. Blank lines start a new paragraph." spellcheck="false"></textarea>
+  </main>
+</section>
+
+<!-- ============================================================
+     VIEW: PROMPTER
+     ============================================================ -->
+<section id="view-prompter" class="view hidden">
+  <div id="stage" class="stage">
+    <div id="scroller" class="scroller"></div>
+
+    <!-- Focus band: fixed reading line with edge chevrons -->
+    <div id="focus-band" class="focus-band" aria-hidden="true">
+      <span class="chev left"></span>
+      <span class="chev right"></span>
+    </div>
+    <div id="fade-top" class="fade fade-top" aria-hidden="true"></div>
+    <div id="fade-bottom" class="fade fade-bottom" aria-hidden="true"></div>
+
+    <!-- Arm's-length tap zones -->
+    <div class="tapzones" aria-hidden="true">
+      <div class="tapzone" id="tap-slower"><span>−</span></div>
+      <div class="tapzone" id="tap-toggle"></div>
+      <div class="tapzone" id="tap-faster"><span>+</span></div>
+    </div>
+
+    <!-- Countdown overlay -->
+    <div id="countdown" class="countdown hidden"><span id="countdown-num">3</span></div>
+  </div>
+
+  <!-- Auto-hiding control bar -->
+  <div id="prompter-hud" class="hud">
+    <div class="hud-row">
+      <button class="btn ghost" id="prompter-exit">‹ Exit</button>
+      <div class="hud-title" id="hud-title"></div>
+      <div class="hud-group">
+        <span id="voice-dot" class="voice-dot off" title="Voice pause state"></span>
+        <button class="btn" id="btn-voice">Voice pause: off</button>
+      </div>
+    </div>
+    <div class="hud-row">
+      <button class="btn big" id="btn-restart" title="Restart (PgUp)">⟲</button>
+      <button class="btn big" id="btn-prev" title="Previous script (←)">⏮</button>
+      <button class="btn big primary" id="btn-play" title="Play or pause (Space)">▶</button>
+      <button class="btn big" id="btn-next" title="Next script (→)">⏭</button>
+      <div class="speed">
+        <button class="btn big" id="btn-slower" title="Slower (↓)">−</button>
+        <span class="mono" id="wpm-readout">140 wpm</span>
+        <button class="btn big" id="btn-faster" title="Faster (↑)">+</button>
+      </div>
+      <button class="btn" id="btn-mirror">Mirror</button>
+      <button class="btn" id="btn-prompter-settings">Aa</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================
+     VIEW: REMOTE (phone)
+     ============================================================ -->
+<section id="view-remote" class="view hidden">
+  <header class="topbar">
+    <div class="brand"><span class="brand-cue"></span>Cue remote</div>
+    <span id="remote-status" class="mono muted">connecting…</span>
+  </header>
+  <main class="remote-wrap">
+    <div id="remote-pairing" class="panel">
+      <h2>Pair with the iPad</h2>
+      <p class="muted">Enter the 6-character code shown on the teleprompter.</p>
+      <input id="remote-code" class="code-input mono" maxlength="6" autocapitalize="characters" autocomplete="off" placeholder="ABC123">
+      <button class="btn primary wide" id="remote-connect">Connect</button>
+    </div>
+    <div id="remote-controls" class="hidden">
+      <div class="remote-now">
+        <div class="mono muted">now loaded</div>
+        <div id="remote-title" class="remote-title">…</div>
+        <div id="remote-wpm" class="mono muted">…</div>
+      </div>
+      <button class="rbtn primary" id="r-toggle">▶ Play / Pause</button>
+      <div class="rrow">
+        <button class="rbtn" id="r-slower">− Slower</button>
+        <button class="rbtn" id="r-faster">+ Faster</button>
+      </div>
+      <div class="rrow">
+        <button class="rbtn" id="r-prev">⏮ Previous</button>
+        <button class="rbtn" id="r-next">⏭ Next</button>
+      </div>
+      <button class="rbtn" id="r-restart">⟲ Restart script</button>
+    </div>
+  </main>
+</section>
+
+<!-- ============================================================
+     SHEET: SETTINGS
+     ============================================================ -->
+<div id="sheet-settings" class="sheet hidden">
+  <div class="sheet-card">
+    <header class="sheet-head">
+      <h2>Settings</h2>
+      <button class="btn ghost" data-close>Done</button>
+    </header>
+
+    <h3>Type</h3>
+    <label class="row">Font size <span class="mono" id="lbl-fontsize"></span>
+      <input type="range" id="set-fontsize" min="28" max="120" step="2">
+    </label>
+    <label class="row">Line spacing <span class="mono" id="lbl-lineheight"></span>
+      <input type="range" id="set-lineheight" min="110" max="220" step="5">
+    </label>
+
+    <h3>Colors</h3>
+    <div class="row presets">
+      <button class="btn" data-preset="black">True black</button>
+      <button class="btn" data-preset="charcoal">Charcoal</button>
+      <button class="btn" data-preset="light">Light</button>
+    </div>
+    <label class="row split">Text color <input type="color" id="set-textcolor"></label>
+    <label class="row split">Background <input type="color" id="set-bgcolor"></label>
+
+    <h3>Focus band</h3>
+    <label class="row">Vertical position <span class="mono" id="lbl-focus"></span>
+      <input type="range" id="set-focus" min="15" max="70" step="1">
+    </label>
+    <label class="row split">Fade text outside the band
+      <input type="checkbox" id="set-fade" class="switch">
+    </label>
+
+    <h3>Voice pause sensitivity</h3>
+    <p class="muted small">Higher sensitivity pauses on softer voices. Watch the meter while speaking; the marker is the trigger level.</p>
+    <div class="meter"><div id="meter-fill"></div><div id="meter-thresh"></div></div>
+    <label class="row">Sensitivity <span class="mono" id="lbl-sens"></span>
+      <input type="range" id="set-sens" min="1" max="100" step="1">
+    </label>
+
+    <h3>Keyboard and page-turner remotes</h3>
+    <p class="muted small mono">
+      Space / Enter / PgDn · play-pause &nbsp; PgUp · restart<br>
+      ↑ ↓ · speed &nbsp; ← → · previous / next script
+    </p>
+  </div>
+</div>
+
+<!-- ============================================================
+     SHEET: PAIRING (shown on the iPad)
+     ============================================================ -->
+<div id="sheet-pair" class="sheet hidden">
+  <div class="sheet-card">
+    <header class="sheet-head">
+      <h2>Phone remote</h2>
+      <button class="btn ghost" data-close>Done</button>
+    </header>
+    <p class="muted">Scan the QR code with your phone camera, or open this page on the phone and enter the code. Both devices need an internet connection while the remote is in use.</p>
+    <div id="qr" class="qr"></div>
+    <div class="pair-code mono" id="pair-code">······</div>
+    <div class="mono muted small" id="pair-url"></div>
+    <div class="mono muted small" id="pair-status">starting…</div>
+  </div>
+</div>
+
+<!-- ============================================================
+     SHEET: IMPORT HELP
+     ============================================================ -->
+<div id="sheet-import" class="sheet hidden">
+  <div class="sheet-card">
+    <header class="sheet-head">
+      <h2>Import a multi-script .txt</h2>
+      <button class="btn ghost" data-close>Cancel</button>
+    </header>
+    <p>One .txt file can hold your whole library. Separate scripts either way:</p>
+    <pre class="mono example">### Morning show intro
+Welcome back, everyone...
+
+### Product demo
+Today I want to show you...</pre>
+    <p class="muted">A line starting with <span class="mono">###&nbsp;</span> begins a new script and sets its title.</p>
+    <pre class="mono example">First script text...
+---
+Second script text...</pre>
+    <p class="muted">Or a line containing only <span class="mono">---</span> splits scripts; the first line of each part becomes its title.</p>
+    <button class="btn primary wide" id="import-choose">Choose file</button>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="main.js"></script>
+</body>
+</html>
