@@ -86,7 +86,7 @@ function applyVisualSettings() {
   $('#lbl-lineheight').textContent = (settings.lineHeight / 100).toFixed(2) + '×';
   $('#lbl-focus').textContent      = settings.focusPct + '%';
   $('#lbl-sens').textContent       = settings.voiceSensitivity;
-  $('#wpm-readout').textContent    = settings.wpm + ' wpm';
+  $('#wpm-readout').textContent    = (typeof prompter !== 'undefined' ? prompter.wpm : settings.wpm) + ' wpm';
   $('#btn-mirror').classList.toggle('primary', settings.mirror);
   prompter.relayout();
 }
@@ -118,23 +118,36 @@ $$('.sheet [data-close]').forEach(b =>
 
 /* ------------------------------------------------------------------ 5. Library rendering */
 
+let selectMode = false;
+const selected = new Set();
+
+function scriptWpm(s) { return s.wpm || settings.wpm; }
+
 function renderLibrary() {
   const list = $('#library-list');
   list.innerHTML = '';
   $('#library-empty').classList.toggle('hidden', scripts.length > 0);
+  $('#bulkbar').classList.toggle('hidden', !selectMode);
+  $('#btn-select').classList.toggle('primary', selectMode);
+  $('#bulk-count').textContent = `${selected.size} selected`;
+  $('#bulk-all').textContent = selected.size === scripts.length && scripts.length ? 'Select none' : 'Select all';
 
   scripts.forEach((s, i) => {
     const li = document.createElement('li');
-    li.className = 'script-card' + (s.id === settings.lastScriptId ? ' playing' : '');
+    const isSel = selected.has(s.id);
+    li.className = 'script-card'
+      + (s.id === settings.lastScriptId ? ' playing' : '')
+      + (isSel ? ' selected' : '');
 
     const words = wordCount(s.body);
+    const wpm = scriptWpm(s);
     li.innerHTML = `
-      <span class="script-cue"></span>
+      ${selectMode ? `<input type="checkbox" class="script-check" ${isSel ? 'checked' : ''}>` : '<span class="script-cue"></span>'}
       <div class="script-main">
         <div class="script-title"></div>
-        <div class="script-meta">${words} words · ~${fmtDuration(words, settings.wpm)} at ${settings.wpm} wpm</div>
+        <div class="script-meta">${words} words · ~${fmtDuration(words, wpm)} at ${wpm} wpm</div>
       </div>
-      <div class="script-actions">
+      <div class="script-actions" ${selectMode ? 'style="display:none"' : ''}>
         <button class="icon-btn" data-act="rename" title="Rename">Aa</button>
         <button class="icon-btn" data-act="edit"   title="Edit text">✎</button>
         <button class="icon-btn" data-act="up"     title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -143,8 +156,17 @@ function renderLibrary() {
       </div>`;
     li.querySelector('.script-title').textContent = s.title || 'Untitled';
 
-    li.querySelector('.script-main').addEventListener('click', () => openPrompter(s.id));
-    li.querySelector('.script-actions').addEventListener('click', (e) => {
+    const toggleSel = () => {
+      if (selected.has(s.id)) selected.delete(s.id); else selected.add(s.id);
+      renderLibrary();
+    };
+    li.querySelector('.script-main').addEventListener('click', () => {
+      if (selectMode) toggleSel(); else openPrompter(s.id);
+    });
+    if (selectMode) li.querySelector('.script-check').addEventListener('change', toggleSel);
+
+    const actions = li.querySelector('.script-actions');
+    if (actions) actions.addEventListener('click', (e) => {
       const act = e.target.dataset.act;
       if (!act) return;
       e.stopPropagation();
@@ -157,6 +179,43 @@ function renderLibrary() {
     list.appendChild(li);
   });
 }
+
+/* bulk selection actions */
+$('#btn-select').addEventListener('click', () => {
+  selectMode = !selectMode;
+  selected.clear();
+  renderLibrary();
+});
+$('#bulk-cancel').addEventListener('click', () => { selectMode = false; selected.clear(); renderLibrary(); });
+$('#bulk-all').addEventListener('click', () => {
+  if (selected.size === scripts.length) selected.clear();
+  else scripts.forEach(s => selected.add(s.id));
+  renderLibrary();
+});
+$('#bulk-delete').addEventListener('click', () => {
+  if (!selected.size) { toast('Nothing selected.'); return; }
+  const all = selected.size === scripts.length;
+  const msg = all
+    ? `Delete ALL ${scripts.length} scripts? This cannot be undone.`
+    : `Delete ${selected.size} script${selected.size > 1 ? 's' : ''}? This cannot be undone.`;
+  if (!confirm(msg)) return;
+  scripts = scripts.filter(s => !selected.has(s.id));
+  selected.clear();
+  persistScripts();
+  renderLibrary();
+  toast('Deleted');
+});
+$('#bulk-speed').addEventListener('click', () => {
+  if (!selected.size) { toast('Nothing selected.'); return; }
+  const raw = prompt(`Reading speed (wpm) for ${selected.size} script${selected.size > 1 ? 's' : ''}:`, settings.wpm);
+  if (raw === null) return;
+  const v = Math.min(400, Math.max(40, parseInt(raw, 10) || 0));
+  if (!v) { toast('Enter a number between 40 and 400.'); return; }
+  scripts.forEach(s => { if (selected.has(s.id)) s.wpm = v; });
+  persistScripts();
+  renderLibrary();
+  toast(`Speed set to ${v} wpm`);
+});
 
 function startInlineRename(li, script) {
   const titleEl = li.querySelector('.script-title');
@@ -252,20 +311,24 @@ function parseMultiScriptTxt(text, filename) {
   return out;
 }
 
-$('#btn-import').addEventListener('click', () => openSheet('#sheet-import'));
+$('#btn-import').addEventListener('click', () => {
+  $('#import-wpm').value = settings.wpm;
+  openSheet('#sheet-import');
+});
 $('#import-choose').addEventListener('click', () => $('#file-input').click());
 $('#file-input').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   const text = await file.text();
   const found = parseMultiScriptTxt(text, file.name);
+  const importWpm = Math.min(400, Math.max(40, parseInt($('#import-wpm').value, 10) || settings.wpm));
   closeSheet('#sheet-import');
   e.target.value = '';
   if (!found.length) { toast('No scripts found in that file.'); return; }
-  for (const f of found) scripts.push({ id: uid(), title: f.title, body: f.body, created: Date.now() });
+  for (const f of found) scripts.push({ id: uid(), title: f.title, body: f.body, wpm: importWpm, created: Date.now() });
   persistScripts();
   renderLibrary();
-  toast(`Imported ${found.length} script${found.length > 1 ? 's' : ''}`);
+  toast(`Imported ${found.length} script${found.length > 1 ? 's' : ''} at ${importWpm} wpm`);
 });
 
 /* ------------------------------------------------------------------ 8. Prompter engine */
@@ -292,6 +355,7 @@ const prompter = (() => {
     settings.lastScriptId = id;
     persistSettings();
     $('#hud-title').textContent = s.title;
+    $('#wpm-readout').textContent = currentWpm() + ' wpm';
 
     // Render paragraphs, preserving the script's blank-line structure.
     scroller.innerHTML = '';
@@ -321,7 +385,11 @@ const prompter = (() => {
     render();
   }
 
-  function pxPerSec() { return (settings.wpm / 60) * pxPerWord; }
+  function currentWpm() {
+    const s = scriptById(currentId);
+    return (s && s.wpm) || settings.wpm;
+  }
+  function pxPerSec() { return (currentWpm() / 60) * pxPerWord; }
 
   function render() {
     const mirror = settings.mirror ? ' scaleX(-1)' : '';
@@ -345,6 +413,40 @@ const prompter = (() => {
     }
   }
 
+  /* Manual drag-to-scroll on the stage.
+     Drag the text up or down with one finger anywhere on the screen;
+     auto-scroll is held while the finger is down and resumes on release.
+     Small movements (<10px) still count as taps for the tap zones. */
+  const drag = { active: false, moved: false, lastY: 0, wasDrag: false };
+  stage.addEventListener('pointerdown', (e) => {
+    drag.active = true;
+    drag.moved = false;
+    drag.lastY = e.clientY;
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag.active) return;
+    const dy = e.clientY - drag.lastY;
+    if (!drag.moved && Math.abs(dy) < 10) return;
+    drag.moved = true;
+    drag.lastY = e.clientY;
+    y = Math.min(maxY, Math.max(0, y - dy)); // finger up moves the script forward
+    render();
+  });
+  const endDrag = () => {
+    if (drag.moved) drag.wasDrag = true; // consumed by the next click
+    drag.active = false;
+    drag.moved = false;
+  };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+
+  function consumeDrag() {
+    const was = drag.wasDrag;
+    drag.wasDrag = false;
+    return was;
+  }
+
   function tick(t) {
     rafId = requestAnimationFrame(tick);
     const dt = Math.min((t - lastT) / 1000, 0.1);
@@ -355,7 +457,7 @@ const prompter = (() => {
     playFactor += (target - playFactor) * Math.min(1, dt * 5);
     if (Math.abs(target - playFactor) < 0.01) playFactor = target;
 
-    if (playFactor > 0.005) {
+    if (playFactor > 0.005 && !drag.active) {
       y += pxPerSec() * playFactor * dt;
       if (y >= maxY) { y = maxY; setPlaying(false); toast('End of script'); }
       render();
@@ -421,10 +523,23 @@ const prompter = (() => {
   }
 
   function nudgeSpeed(delta) {
-    settings.wpm = Math.min(400, Math.max(40, settings.wpm + delta));
-    persistSettings();
-    $('#wpm-readout').textContent = settings.wpm + ' wpm';
+    const s = scriptById(currentId);
+    if (s) {
+      s.wpm = Math.min(400, Math.max(40, (s.wpm || settings.wpm) + delta));
+      persistScripts();
+    } else {
+      settings.wpm = Math.min(400, Math.max(40, settings.wpm + delta));
+      persistSettings();
+    }
+    $('#wpm-readout').textContent = currentWpm() + ' wpm';
     remoteHost.publishState();
+  }
+
+  // Manual jump, used by the phone remote's scroll buttons: about two lines.
+  function nudgeScroll(dir) {
+    const lineH = settings.fontSize * (settings.lineHeight / 100);
+    y = Math.min(maxY, Math.max(0, y + dir * lineH * 2));
+    render();
   }
 
   function step(dir) { // prev/next script in library order
@@ -451,12 +566,13 @@ const prompter = (() => {
   window.addEventListener('resize', relayout);
 
   return {
-    loadScript, relayout, reset, nudgeSpeed, step, render,
+    loadScript, relayout, reset, nudgeSpeed, nudgeScroll, step, render, consumeDrag,
     toggle: () => setPlaying(!playing),
     setPlaying,
     stop: () => { setPlaying(false, { countdown: false }); stopLoop(); voice.stop(); },
     start: () => startLoop(),
     get playing() { return playing; },
+    get wpm() { return currentWpm(); },
     hudShow,
   };
 })();
@@ -589,7 +705,7 @@ const voice = (() => {
   };
 })();
 
-$('#btn-voice').addEventListener('click', () => voice.toggle());
+$('#btn-voice').addEventListener('click', async () => { await voice.toggle(); remoteHost.publishState(); });
 
 /* ------------------------------------------------------ 10. Keyboard + tap zones */
 
@@ -610,10 +726,12 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'Escape')     { showView('library'); renderLibrary(); }
 });
 
-/* Large tap zones: left third slower, center play/pause, right third faster. */
-$('#tap-toggle').addEventListener('click', () => { prompter.toggle(); prompter.hudShow(); });
-$('#tap-slower').addEventListener('click', () => prompter.nudgeSpeed(-5));
-$('#tap-faster').addEventListener('click', () => prompter.nudgeSpeed(5));
+/* Large tap zones: left third slower, center play/pause, right third faster.
+   A drag that just ended must not fire as a tap. */
+$('#tap-toggle').addEventListener('click', () => { if (prompter.consumeDrag()) return; prompter.toggle(); prompter.hudShow(); });
+$('#tap-slower').addEventListener('click', () => { if (prompter.consumeDrag()) return; prompter.nudgeSpeed(-5); });
+$('#tap-faster').addEventListener('click', () => { if (prompter.consumeDrag()) return; prompter.nudgeSpeed(5); });
+$('#countdown').addEventListener('click', () => prompter.toggle()); // tap the 3-2-1 to abort
 
 /* ------------------------------------------------------------ 11. Phone remote */
 
@@ -671,14 +789,22 @@ const remoteHost = (() => {
         $('#pair-status').textContent = 'ready · waiting for the phone';
         publishState();
       });
-      client.on('message', (_t, payload) => {
+      client.on('message', async (_t, payload) => {
         let msg; try { msg = JSON.parse(payload.toString()); } catch { return; }
         if (msg.t === 'hello')   { $('#pair-status').textContent = 'phone connected ✓'; toast('Remote connected'); publishState(); }
         if (msg.t === 'toggle')  prompter.toggle();
         if (msg.t === 'speed')   prompter.nudgeSpeed(msg.v);
+        if (msg.t === 'scroll')  prompter.nudgeScroll(msg.v > 0 ? 1 : -1);
         if (msg.t === 'next')    prompter.step(1);
         if (msg.t === 'prev')    prompter.step(-1);
         if (msg.t === 'restart') prompter.reset();
+        if (msg.t === 'voice')   {
+          // Note: if mic permission was never granted, iPadOS may require
+          // one local tap on the Voice button first; after that, the remote
+          // can toggle it freely.
+          await voice.toggle();
+          publishState();
+        }
       });
       client.on('error', () => { $('#pair-status').textContent = 'relay connection failed (internet needed)'; });
     } catch {
@@ -690,7 +816,7 @@ const remoteHost = (() => {
     if (!client || !client.connected) return;
     const s = scriptById(settings.lastScriptId);
     client.publish(`cueprompt/${code}/state`, JSON.stringify({
-      title: s ? s.title : '', wpm: settings.wpm, playing: prompter.playing,
+      title: s ? s.title : '', wpm: prompter.wpm, playing: prompter.playing, voice: voice.enabled,
     }), { retain: true });
   }
 
@@ -725,14 +851,19 @@ async function startRemote(prefillCode) {
     client.on('message', (_t, payload) => {
       let st; try { st = JSON.parse(payload.toString()); } catch { return; }
       $('#remote-title').textContent = st.title || 'No script loaded';
-      $('#remote-wpm').textContent = `${st.wpm} wpm · ${st.playing ? 'playing' : 'paused'}`;
+      $('#remote-wpm').textContent = `${st.wpm} wpm · ${st.playing ? 'playing' : 'paused'} · voice ${st.voice ? 'on' : 'off'}`;
       $('#r-toggle').textContent = st.playing ? '❚❚ Pause' : '▶ Play';
+      $('#r-voice').textContent = st.voice ? '🎙 Voice pause: on' : '🎙 Voice pause: off';
+      $('#r-voice').classList.toggle('primary', !!st.voice);
     });
     client.on('close', () => { $('#remote-status').textContent = 'reconnecting…'; });
 
     $('#r-toggle').onclick  = () => send('toggle');
     $('#r-slower').onclick  = () => send('speed', -5);
     $('#r-faster').onclick  = () => send('speed', 5);
+    $('#r-up').onclick      = () => send('scroll', -1);
+    $('#r-down').onclick    = () => send('scroll', 1);
+    $('#r-voice').onclick   = () => send('voice');
     $('#r-prev').onclick    = () => send('prev');
     $('#r-next').onclick    = () => send('next');
     $('#r-restart').onclick = () => send('restart');

@@ -26,12 +26,23 @@
   <header class="topbar">
     <div class="brand"><span class="brand-cue"></span>Cue</div>
     <div class="topbar-actions">
+      <button class="btn ghost" id="btn-select">Select</button>
       <button class="btn ghost" id="btn-pair">Remote</button>
       <button class="btn ghost" id="btn-settings">Settings</button>
       <button class="btn ghost" id="btn-import">Import .txt</button>
       <button class="btn primary" id="btn-new">New script</button>
     </div>
   </header>
+
+  <div id="bulkbar" class="bulkbar hidden">
+    <span id="bulk-count" class="mono muted">0 selected</span>
+    <div class="bulk-actions">
+      <button class="btn" id="bulk-all">Select all</button>
+      <button class="btn" id="bulk-speed">Set speed</button>
+      <button class="btn danger" id="bulk-delete">Delete</button>
+      <button class="btn ghost" id="bulk-cancel">Done</button>
+    </div>
+  </div>
 
   <main class="library-wrap">
     <div id="library-empty" class="empty hidden">
@@ -145,9 +156,14 @@
         <button class="rbtn" id="r-faster">+ Faster</button>
       </div>
       <div class="rrow">
+        <button class="rbtn" id="r-up">▲ Scroll up</button>
+        <button class="rbtn" id="r-down">▼ Scroll down</button>
+      </div>
+      <div class="rrow">
         <button class="rbtn" id="r-prev">⏮ Previous</button>
         <button class="rbtn" id="r-next">⏭ Next</button>
       </div>
+      <button class="rbtn" id="r-voice">🎙 Voice pause: off</button>
       <button class="rbtn" id="r-restart">⟲ Restart script</button>
     </div>
   </main>
@@ -240,6 +256,9 @@ Today I want to show you...</pre>
 ---
 Second script text...</pre>
     <p class="muted">Or a line containing only <span class="mono">---</span> splits scripts; the first line of each part becomes its title.</p>
+    <label class="row split">Reading speed for these scripts
+      <span class="wpm-field"><input type="number" id="import-wpm" min="40" max="400" step="5" class="num-input"> <span class="muted">wpm</span></span>
+    </label>
     <button class="btn primary wide" id="import-choose">Choose file</button>
   </div>
 </div>
