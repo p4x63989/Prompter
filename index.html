@@ -26,6 +26,7 @@
   <header class="topbar">
     <div class="brand"><span class="brand-cue"></span>Cue</div>
     <div class="topbar-actions">
+      <button class="btn ghost" id="btn-reader">Reader</button>
       <button class="btn ghost" id="btn-select">Select</button>
       <button class="btn ghost" id="btn-pair">Remote</button>
       <button class="btn ghost" id="btn-settings">Settings</button>
@@ -130,11 +131,11 @@
 </section>
 
 <!-- ============================================================
-     VIEW: REMOTE (phone)
+     VIEW: CONTROLLER (phone remote / computer manager)
      ============================================================ -->
 <section id="view-remote" class="view hidden">
   <header class="topbar">
-    <div class="brand"><span class="brand-cue"></span>Cue remote</div>
+    <div class="brand"><span class="brand-cue"></span>Cue controller</div>
     <span id="remote-status" class="mono muted">connecting…</span>
   </header>
   <main class="remote-wrap">
@@ -144,6 +145,12 @@
       <input id="remote-code" class="code-input mono" maxlength="6" autocapitalize="characters" autocomplete="off" placeholder="ABC123">
       <button class="btn primary wide" id="remote-connect">Connect</button>
     </div>
+
+    <div id="ctl-tabs" class="tabs hidden">
+      <button class="tab active" data-tab="remote">Remote</button>
+      <button class="tab" data-tab="manage">Library</button>
+    </div>
+
     <div id="remote-controls" class="hidden">
       <div class="remote-now">
         <div class="mono muted">now loaded</div>
@@ -165,8 +172,82 @@
       </div>
       <button class="rbtn" id="r-voice">🎙 Voice pause: off</button>
       <button class="rbtn" id="r-restart">⟲ Restart script</button>
+      <p class="muted small mono">Keyboard: space play-pause · ↑↓ speed · ←→ scripts · R restart</p>
+    </div>
+
+    <div id="manage-panel" class="hidden">
+      <div class="manage-head">
+        <span id="m-status" class="mono muted">syncing…</span>
+        <button class="btn primary" id="m-new">New script</button>
+      </div>
+      <ul id="m-list" class="library"></ul>
+      <div id="m-editor" class="panel hidden">
+        <input id="m-title" class="editor-title" type="text" placeholder="Script title" autocomplete="off">
+        <label class="row split">Reading speed
+          <span class="wpm-field"><input type="number" id="m-wpm" class="num-input" min="40" max="400" step="5"> <span class="muted">wpm</span></span>
+        </label>
+        <textarea id="m-body" class="editor-body m-body" placeholder="Script text" spellcheck="false"></textarea>
+        <div class="rrow">
+          <button class="btn wide" id="m-cancel">Cancel</button>
+          <button class="btn primary wide" id="m-save">Save to iPad</button>
+        </div>
+      </div>
+      <p class="muted small">Changes apply live on the iPad, which keeps the master copy. Text is end-to-end encrypted with the pairing code before it crosses the relay.</p>
     </div>
   </main>
+</section>
+
+<!-- ============================================================
+     VIEW: SPEED READER (RSVP)
+     ============================================================ -->
+<section id="view-reader" class="view hidden">
+  <header class="topbar">
+    <button class="btn ghost" id="reader-back">‹ Library</button>
+    <div class="brand"><span class="brand-cue"></span>Reader</div>
+    <div class="topbar-actions">
+      <button class="btn ghost" id="reader-from-lib">From library</button>
+      <button class="btn" id="reader-import-txt">Import .txt</button>
+      <button class="btn primary" id="reader-import-pdf">Import PDF</button>
+    </div>
+  </header>
+  <main class="reader-wrap">
+    <div id="reader-home">
+      <label class="row">Pause on these words or phrases (comma separated)
+        <input id="reader-pausewords" class="pause-input mono" placeholder="figure, table 3, see chart" autocapitalize="off" autocomplete="off">
+      </label>
+      <ul id="reader-docs" class="library"></ul>
+      <div id="reader-empty" class="empty hidden">
+        <div class="empty-cue"></div>
+        <h2>Nothing to read yet</h2>
+        <p>Import a text-based PDF or a .txt file, or pull a script from your library.</p>
+      </div>
+    </div>
+
+    <div id="reader-stage" class="hidden">
+      <div class="rsvp-box" id="rsvp-box">
+        <div class="rsvp-guide"></div>
+        <div class="rsvp-word mono"><span id="rsvp-pre"></span><span id="rsvp-pivot"></span><span id="rsvp-post"></span></div>
+        <div class="rsvp-guide"></div>
+        <div id="rsvp-flag" class="rsvp-flag hidden">⏸ flagged word · check the context below, then play to continue</div>
+      </div>
+      <input type="range" id="rsvp-scrub" min="0" max="100" value="0">
+      <div class="hud-row rsvp-controls">
+        <button class="btn big" id="rsvp-restart" title="Restart">⟲</button>
+        <button class="btn big" id="rsvp-back" title="Back 10 words">«10</button>
+        <button class="btn big primary" id="rsvp-play" title="Play or pause (space)">▶</button>
+        <button class="btn big" id="rsvp-fwd" title="Forward 10 words">10»</button>
+        <div class="speed">
+          <button class="btn big" id="rsvp-slower">−</button>
+          <span class="mono" id="rsvp-wpm">300 wpm</span>
+          <button class="btn big" id="rsvp-faster">+</button>
+        </div>
+        <button class="btn ghost" id="rsvp-exit">Docs</button>
+      </div>
+      <div id="rsvp-context" class="rsvp-context hidden"></div>
+    </div>
+  </main>
+  <input type="file" id="reader-file-pdf" accept=".pdf,application/pdf" hidden>
+  <input type="file" id="reader-file-txt" accept=".txt,text/plain" hidden>
 </section>
 
 <!-- ============================================================
@@ -228,7 +309,7 @@
       <h2>Phone remote</h2>
       <button class="btn ghost" data-close>Done</button>
     </header>
-    <p class="muted">Scan the QR code with your phone camera, or open this page on the phone and enter the code. Both devices need an internet connection while the remote is in use.</p>
+    <p class="muted">Scan the QR code with your phone camera, or open this page on another device and enter the code. A phone gets remote controls; a computer can also manage the whole script library live. Internet is needed on both devices while connected.</p>
     <div id="qr" class="qr"></div>
     <div class="pair-code mono" id="pair-code">······</div>
     <div class="mono muted small" id="pair-url"></div>

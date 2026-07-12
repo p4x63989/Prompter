@@ -100,16 +100,20 @@ const PRESETS = {
 /* ------------------------------------------------------------------ 3. Library */
 
 let scripts = loadJSON(LS_SCRIPTS, []);
-function persistScripts() { saveJSON(LS_SCRIPTS, scripts); }
+function persistScripts() {
+  saveJSON(LS_SCRIPTS, scripts);
+  if (typeof remoteHost !== 'undefined') remoteHost.publishLibrary(); // live sync to a paired computer
+}
 function scriptById(id) { return scripts.find(s => s.id === id); }
 function scriptIndex(id) { return scripts.findIndex(s => s.id === id); }
 
 /* ------------------------------------------------------------------ 4. Views */
 
-const VIEWS = ['library', 'editor', 'prompter', 'remote'];
+const VIEWS = ['library', 'editor', 'prompter', 'remote', 'reader'];
 function showView(name) {
   VIEWS.forEach(v => $('#view-' + v).classList.toggle('hidden', v !== name));
   if (name !== 'prompter') prompter.stop();
+  if (name !== 'reader' && typeof reader !== 'undefined') reader.stop();
 }
 function openSheet(id)  { $(id).classList.remove('hidden'); }
 function closeSheet(id) { $(id).classList.add('hidden'); }
@@ -348,6 +352,31 @@ const prompter = (() => {
   let hudTimer   = null;
   let activeEl   = null;
 
+  // Re-render a script that was edited remotely while loaded, keeping position.
+  function refreshIfLoaded(id) {
+    if (id !== currentId) return;
+    const s = scriptById(id);
+    if (!s) { showView('library'); renderLibrary(); return; } // it was deleted
+    const keepY = y;
+    loadScriptDom(s);
+    relayout();
+    y = Math.min(keepY, maxY);
+    render();
+    $('#hud-title').textContent = s.title;
+    $('#wpm-readout').textContent = currentWpm() + ' wpm';
+  }
+
+  function loadScriptDom(s) {
+    scroller.innerHTML = '';
+    const paras = s.body.split(/\n{2,}/);
+    for (const p of paras) {
+      const el = document.createElement('p');
+      el.innerHTML = p.split('\n').map(escapeHtml).join('<br>');
+      scroller.appendChild(el);
+    }
+    activeEl = null;
+  }
+
   function loadScript(id) {
     const s = scriptById(id);
     if (!s) return;
@@ -356,15 +385,7 @@ const prompter = (() => {
     persistSettings();
     $('#hud-title').textContent = s.title;
     $('#wpm-readout').textContent = currentWpm() + ' wpm';
-
-    // Render paragraphs, preserving the script's blank-line structure.
-    scroller.innerHTML = '';
-    const paras = s.body.split(/\n{2,}/);
-    for (const p of paras) {
-      const el = document.createElement('p');
-      el.innerHTML = p.split('\n').map(escapeHtml).join('<br>');
-      scroller.appendChild(el);
-    }
+    loadScriptDom(s);
     reset();
     relayout();
   }
@@ -566,7 +587,7 @@ const prompter = (() => {
   window.addEventListener('resize', relayout);
 
   return {
-    loadScript, relayout, reset, nudgeSpeed, nudgeScroll, step, render, consumeDrag,
+    loadScript, relayout, reset, nudgeSpeed, nudgeScroll, step, render, consumeDrag, refreshIfLoaded,
     toggle: () => setPlaying(!playing),
     setPlaying,
     stop: () => { setPlaying(false, { countdown: false }); stopLoop(); voice.stop(); },
@@ -748,6 +769,29 @@ $('#countdown').addEventListener('click', () => prompter.toggle()); // tap the 3
 const BROKER = 'wss://broker.emqx.io:8084/mqtt';
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
+/* End-to-end encryption for library sync: the relay is public, so script
+   text is AES-GCM encrypted with a key derived from the pairing code.
+   Only devices that know the code can read it. */
+async function keyFromCode(code) {
+  const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('cueprompt:' + code));
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+function b64(buf) { return btoa(String.fromCharCode(...new Uint8Array(buf))); }
+function unb64(str) { return Uint8Array.from(atob(str), c => c.charCodeAt(0)); }
+async function encJSON(key, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new TextEncoder().encode(JSON.stringify(obj));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
+  return b64(iv) + '.' + b64(ct);
+}
+async function decJSON(key, str) {
+  try {
+    const [ivB, ctB] = str.split('.');
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(ivB) }, key, unb64(ctB));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch { return null; }
+}
+
 function loadScriptTag(src) {
   return new Promise((res, rej) => {
     const s = document.createElement('script');
@@ -761,15 +805,23 @@ async function ensureMqtt() {
 async function ensureQR() {
   if (!window.QRCode) await loadScriptTag('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js');
 }
+async function ensurePdfJs() {
+  if (!window.pdfjsLib) {
+    await loadScriptTag('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+}
 
 /* --- host side (the iPad) --- */
 const remoteHost = (() => {
-  let client = null, code = null;
+  let client = null, code = null, key = null;
 
   async function open() {
     openSheet('#sheet-pair');
     if (client) return; // already paired this session
     code = Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+    key = await keyFromCode(code);
     $('#pair-code').textContent = code;
     const url = location.origin + location.pathname + '?remote=' + code;
     $('#pair-url').textContent = url;
@@ -786,18 +838,26 @@ const remoteHost = (() => {
       client = mqtt.connect(BROKER, { clientId: 'cue_host_' + uid(), clean: true });
       client.on('connect', () => {
         client.subscribe(`cueprompt/${code}/cmd`);
-        $('#pair-status').textContent = 'ready · waiting for the phone';
+        client.subscribe(`cueprompt/${code}/lib/cmd`);
+        $('#pair-status').textContent = 'ready · waiting for a device';
         publishState();
+        publishLibrary();
       });
-      client.on('message', async (_t, payload) => {
+      client.on('message', async (topic, payload) => {
+        if (topic.endsWith('/lib/cmd')) {
+          const op = await decJSON(key, payload.toString());
+          if (op) applyLibOp(op);
+          return;
+        }
         let msg; try { msg = JSON.parse(payload.toString()); } catch { return; }
-        if (msg.t === 'hello')   { $('#pair-status').textContent = 'phone connected ✓'; toast('Remote connected'); publishState(); }
+        if (msg.t === 'hello')   { $('#pair-status').textContent = 'device connected ✓'; toast('Remote connected'); publishState(); publishLibrary(); }
         if (msg.t === 'toggle')  prompter.toggle();
         if (msg.t === 'speed')   prompter.nudgeSpeed(msg.v);
         if (msg.t === 'scroll')  prompter.nudgeScroll(msg.v > 0 ? 1 : -1);
         if (msg.t === 'next')    prompter.step(1);
         if (msg.t === 'prev')    prompter.step(-1);
         if (msg.t === 'restart') prompter.reset();
+        if (msg.t === 'load' && scriptById(msg.v)) { openPrompter(msg.v); }
         if (msg.t === 'voice')   {
           // Note: if mic permission was never granted, iPadOS may require
           // one local tap on the Voice button first; after that, the remote
@@ -812,6 +872,36 @@ const remoteHost = (() => {
     }
   }
 
+  /* Library operations coming from a paired computer. */
+  function applyLibOp(op) {
+    if (op.t === 'pull') { publishLibrary(); return; }
+    if (op.t === 'upsert' && op.script) {
+      const inc = op.script;
+      const s = scriptById(inc.id);
+      if (s) { s.title = inc.title; s.body = inc.body; s.wpm = inc.wpm; }
+      else scripts.unshift({ id: inc.id || uid(), title: inc.title || 'Untitled', body: inc.body || '', wpm: inc.wpm, created: Date.now() });
+      prompter.refreshIfLoaded(inc.id);
+    }
+    if (op.t === 'delete' && Array.isArray(op.ids)) {
+      scripts = scripts.filter(s => !op.ids.includes(s.id));
+      op.ids.forEach(id => prompter.refreshIfLoaded(id));
+    }
+    if (op.t === 'reorder' && Array.isArray(op.ids)) {
+      const map = new Map(scripts.map(s => [s.id, s]));
+      const next = op.ids.map(id => map.get(id)).filter(Boolean);
+      scripts.forEach(s => { if (!op.ids.includes(s.id)) next.push(s); });
+      scripts = next;
+    }
+    if (op.t === 'setwpm' && Array.isArray(op.ids)) {
+      const v = Math.min(400, Math.max(40, op.v | 0));
+      scripts.forEach(s => { if (op.ids.includes(s.id)) s.wpm = v; });
+      if (op.ids.includes(settings.lastScriptId)) $('#wpm-readout').textContent = prompter.wpm + ' wpm';
+    }
+    persistScripts(); // persists + republishes the library
+    if (!$('#view-library').classList.contains('hidden')) renderLibrary();
+    publishState();
+  }
+
   function publishState() {
     if (!client || !client.connected) return;
     const s = scriptById(settings.lastScriptId);
@@ -820,16 +910,121 @@ const remoteHost = (() => {
     }), { retain: true });
   }
 
-  return { open, publishState };
+  let libTimer = null;
+  function publishLibrary() {
+    if (!client || !client.connected || !key) return;
+    clearTimeout(libTimer); // debounce rapid edits
+    libTimer = setTimeout(async () => {
+      const payload = await encJSON(key, {
+        scripts: scripts.map(s => ({ id: s.id, title: s.title, body: s.body, wpm: s.wpm })),
+      });
+      client.publish(`cueprompt/${code}/lib/state`, payload, { retain: true });
+    }, 250);
+  }
+
+  return { open, publishState, publishLibrary };
 })();
 
 $('#btn-pair').addEventListener('click', () => remoteHost.open());
 
-/* --- remote side (the phone) --- */
+/* --- controller side (phone remote and/or computer manager) --- */
 async function startRemote(prefillCode) {
   showView('remote');
   const codeInput = $('#remote-code');
   if (prefillCode) codeInput.value = prefillCode;
+
+  let send = () => {};
+  let sendLib = async () => {};
+  let libScripts = [];   // mirrored copy of the iPad's library
+  let editingLibId = null;
+
+  function switchTab(name) {
+    $$('#ctl-tabs .tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+    $('#remote-controls').classList.toggle('hidden', name !== 'remote');
+    $('#manage-panel').classList.toggle('hidden', name !== 'manage');
+  }
+  $$('#ctl-tabs .tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
+
+  function renderManageList() {
+    const list = $('#m-list');
+    list.innerHTML = '';
+    $('#m-status').textContent = `${libScripts.length} script${libScripts.length === 1 ? '' : 's'} on the iPad`;
+    libScripts.forEach((s, i) => {
+      const words = wordCount(s.body);
+      const wpm = s.wpm || 140;
+      const li = document.createElement('li');
+      li.className = 'script-card';
+      li.innerHTML = `
+        <span class="script-cue"></span>
+        <div class="script-main">
+          <div class="script-title"></div>
+          <div class="script-meta">${words} words · ~${fmtDuration(words, wpm)} at ${wpm} wpm</div>
+        </div>
+        <div class="script-actions">
+          <button class="icon-btn" data-act="load"  title="Load on the iPad">▶</button>
+          <button class="icon-btn" data-act="edit"  title="Edit">✎</button>
+          <button class="icon-btn" data-act="wpm"   title="Set speed">wpm</button>
+          <button class="icon-btn" data-act="up"    title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="icon-btn" data-act="down"  title="Move down" ${i === libScripts.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="icon-btn" data-act="delete" title="Delete">✕</button>
+        </div>`;
+      li.querySelector('.script-title').textContent = s.title || 'Untitled';
+      li.addEventListener('click', async (e) => {
+        const act = e.target.dataset.act;
+        if (!act) return;
+        if (act === 'load')  send('load', s.id);
+        if (act === 'edit')  openLibEditor(s);
+        if (act === 'wpm') {
+          const raw = prompt(`Reading speed (wpm) for "${s.title}":`, wpm);
+          if (raw !== null) await sendLib({ t: 'setwpm', ids: [s.id], v: parseInt(raw, 10) || wpm });
+        }
+        if (act === 'delete' && confirm(`Delete "${s.title}" from the iPad?`)) await sendLib({ t: 'delete', ids: [s.id] });
+        if (act === 'up' && i > 0) {
+          const ids = libScripts.map(x => x.id);
+          [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+          await sendLib({ t: 'reorder', ids });
+        }
+        if (act === 'down' && i < libScripts.length - 1) {
+          const ids = libScripts.map(x => x.id);
+          [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]];
+          await sendLib({ t: 'reorder', ids });
+        }
+      });
+      list.appendChild(li);
+    });
+  }
+
+  function openLibEditor(s) {
+    editingLibId = s ? s.id : null;
+    $('#m-title').value = s ? s.title : '';
+    $('#m-body').value  = s ? s.body : '';
+    $('#m-wpm').value   = s ? (s.wpm || 140) : 140;
+    $('#m-editor').classList.remove('hidden');
+    $('#m-list').classList.add('hidden');
+    $('#m-title').focus();
+  }
+  function closeLibEditor() {
+    $('#m-editor').classList.add('hidden');
+    $('#m-list').classList.remove('hidden');
+    editingLibId = null;
+  }
+  $('#m-new').addEventListener('click', () => openLibEditor(null));
+  $('#m-cancel').addEventListener('click', closeLibEditor);
+  $('#m-save').addEventListener('click', async () => {
+    const body = $('#m-body').value;
+    if (!body.trim()) { toast('The script is empty.'); return; }
+    await sendLib({
+      t: 'upsert',
+      script: {
+        id: editingLibId || uid(),
+        title: $('#m-title').value.trim() || 'Untitled',
+        body,
+        wpm: Math.min(400, Math.max(40, parseInt($('#m-wpm').value, 10) || 140)),
+      },
+    });
+    closeLibEditor();
+    toast('Saved to the iPad');
+  });
 
   async function connect() {
     const code = codeInput.value.trim().toUpperCase();
@@ -838,17 +1033,26 @@ async function startRemote(prefillCode) {
     try { await ensureMqtt(); }
     catch { $('#remote-status').textContent = 'offline'; toast('Internet is needed for the remote.'); return; }
 
-    const client = mqtt.connect(BROKER, { clientId: 'cue_rem_' + uid(), clean: true });
-    const send = (t, v) => client.publish(`cueprompt/${code}/cmd`, JSON.stringify({ t, v }));
+    const key = await keyFromCode(code);
+    const client = mqtt.connect(BROKER, { clientId: 'cue_ctl_' + uid(), clean: true });
+    send = (t, v) => client.publish(`cueprompt/${code}/cmd`, JSON.stringify({ t, v }));
+    sendLib = async (op) => client.publish(`cueprompt/${code}/lib/cmd`, await encJSON(key, op));
 
     client.on('connect', () => {
       client.subscribe(`cueprompt/${code}/state`);
+      client.subscribe(`cueprompt/${code}/lib/state`);
       send('hello');
       $('#remote-status').textContent = 'connected';
       $('#remote-pairing').classList.add('hidden');
-      $('#remote-controls').classList.remove('hidden');
+      $('#ctl-tabs').classList.remove('hidden');
+      switchTab('remote');
     });
-    client.on('message', (_t, payload) => {
+    client.on('message', async (topic, payload) => {
+      if (topic.endsWith('/lib/state')) {
+        const lib = await decJSON(key, payload.toString());
+        if (lib && Array.isArray(lib.scripts)) { libScripts = lib.scripts; renderManageList(); }
+        return;
+      }
       let st; try { st = JSON.parse(payload.toString()); } catch { return; }
       $('#remote-title').textContent = st.title || 'No script loaded';
       $('#remote-wpm').textContent = `${st.wpm} wpm · ${st.playing ? 'playing' : 'paused'} · voice ${st.voice ? 'on' : 'off'}`;
@@ -867,6 +1071,19 @@ async function startRemote(prefillCode) {
     $('#r-prev').onclick    = () => send('prev');
     $('#r-next').onclick    = () => send('next');
     $('#r-restart').onclick = () => send('restart');
+
+    /* Desktop keyboard shortcuts (a computer is a remote too). */
+    document.addEventListener('keydown', (e) => {
+      if ($('#view-remote').classList.contains('hidden')) return;
+      if (e.target.matches('input, textarea')) return;
+      const k = e.key;
+      if (k === ' ')            { e.preventDefault(); send('toggle'); }
+      else if (k === 'ArrowUp')   { e.preventDefault(); send('speed', 5); }
+      else if (k === 'ArrowDown') { e.preventDefault(); send('speed', -5); }
+      else if (k === 'ArrowLeft') { e.preventDefault(); send('prev'); }
+      else if (k === 'ArrowRight'){ e.preventDefault(); send('next'); }
+      else if (k === 'r' || k === 'R') send('restart');
+    });
   }
 
   $('#remote-connect').addEventListener('click', connect);
@@ -874,7 +1091,291 @@ async function startRemote(prefillCode) {
   if (prefillCode) connect();
 }
 
-/* --------------------------------------------------------- 12. Settings wiring */
+/* --------------------------------------------------------- 12. Speed reader (RSVP) */
+
+/*
+ * One word at a time, spreeder-style. Words are shown with their optimal
+ * recognition point (the pivot letter) fixed under the amber guides.
+ * Delays: base = 60000/wpm ms, stretched for punctuation, paragraph breaks,
+ * and long words. Words or phrases from the pause list hard-stop the reader
+ * and open a context panel showing the original surrounding text (with the
+ * PDF page number when known), so a mention like "figure 3" can be checked
+ * against the source before resuming.
+ */
+const reader = (() => {
+  const LS_READER = 'cue.reader.v1';
+  const state = Object.assign(
+    { docs: [], wpm: 300, pauseWords: 'figure, table' },
+    loadJSON(LS_READER, {})
+  );
+  function persist() { saveJSON(LS_READER, state); }
+
+  let tokens = [];      // [{w, page}]
+  let idx = 0;
+  let playing = false;
+  let timer = null;
+  let currentDoc = null;
+  let flaggedPause = false;
+
+  const norm = (w) => w.replace(/[^\p{L}\p{N}''-]/gu, '').toLowerCase();
+
+  function pausePhrases() {
+    return state.pauseWords.split(',')
+      .map(p => p.trim().toLowerCase()).filter(Boolean)
+      .map(p => p.split(/\s+/).map(norm).filter(Boolean))
+      .filter(p => p.length);
+  }
+
+  /* ---- documents ---- */
+  function renderDocs() {
+    const list = $('#reader-docs');
+    list.innerHTML = '';
+    $('#reader-empty').classList.toggle('hidden', state.docs.length > 0);
+    state.docs.forEach((d, i) => {
+      const words = wordCount(d.text.replace(/\f/g, ' '));
+      const li = document.createElement('li');
+      li.className = 'script-card';
+      li.innerHTML = `
+        <span class="script-cue"></span>
+        <div class="script-main">
+          <div class="script-title"></div>
+          <div class="script-meta">${words} words · ~${Math.ceil(words / state.wpm)} min at ${state.wpm} wpm${d.pdf ? ' · PDF' : ''}</div>
+        </div>
+        <div class="script-actions">
+          <button class="icon-btn" data-act="delete" title="Delete">✕</button>
+        </div>`;
+      li.querySelector('.script-title').textContent = d.title;
+      li.querySelector('.script-main').addEventListener('click', () => openDoc(d));
+      li.querySelector('[data-act=delete]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (confirm(`Delete "${d.title}" from the reader?`)) { state.docs.splice(i, 1); persist(); renderDocs(); }
+      });
+      list.appendChild(li);
+    });
+  }
+
+  function addDoc(title, text, pdf = false) {
+    state.docs.unshift({ id: uid(), title, text, pdf });
+    try { persist(); }
+    catch { toast('That document is too large to store; it will work for this session only.'); }
+    renderDocs();
+  }
+
+  /* ---- tokenizing ---- */
+  function openDoc(doc) {
+    currentDoc = doc;
+    tokens = [];
+    const pages = doc.text.split('\f');
+    pages.forEach((pageText, p) => {
+      // Paragraph breaks become a marker token for a longer pause.
+      const chunks = pageText.split(/\n{2,}/);
+      chunks.forEach((chunk, ci) => {
+        for (const w of chunk.split(/\s+/)) if (w) tokens.push({ w, page: doc.pdf ? p + 1 : 0 });
+        if (ci < chunks.length - 1 && tokens.length) tokens[tokens.length - 1].parBreak = true;
+      });
+    });
+    if (!tokens.length) { toast('This document has no readable text.'); return; }
+    idx = 0;
+    $('#rsvp-scrub').max = tokens.length - 1;
+    $('#reader-home').classList.add('hidden');
+    $('#reader-stage').classList.remove('hidden');
+    setPlaying(false);
+    showWord();
+    updateWpmUI();
+  }
+
+  /* ---- RSVP display ---- */
+  function pivotIndex(len) {
+    if (len <= 1) return 0;
+    if (len <= 5) return 1;
+    if (len <= 9) return 2;
+    if (len <= 13) return 3;
+    return 4;
+  }
+  function showWord() {
+    const t = tokens[idx];
+    if (!t) return;
+    const w = t.w;
+    const p = pivotIndex(norm(w).length || w.length);
+    $('#rsvp-pre').textContent   = w.slice(0, p);
+    $('#rsvp-pivot').textContent = w.slice(p, p + 1);
+    $('#rsvp-post').textContent  = w.slice(p + 1);
+    $('#rsvp-scrub').value = idx;
+    if (!playing) showContext();
+  }
+
+  function delayFor(t) {
+    let d = 60000 / state.wpm;
+    const w = t.w;
+    if (/[,;:]$/.test(w)) d *= 1.7;
+    if (/[.!?…]["')\]]?$/.test(w)) d *= 2.3;
+    if (t.parBreak) d *= 2.6;
+    if (norm(w).length > 9) d *= 1.3;
+    return d;
+  }
+
+  /* Hard pause when the word just shown completes a flagged phrase. */
+  function hitsPauseList() {
+    for (const phrase of pausePhrases()) {
+      const L = phrase.length;
+      if (idx + 1 < L) continue;
+      let match = true;
+      for (let k = 0; k < L; k++) {
+        if (norm(tokens[idx - L + 1 + k].w) !== phrase[k]) { match = false; break; }
+      }
+      if (match) return true;
+    }
+    return false;
+  }
+
+  function stepLoop() {
+    if (!playing) return;
+    showWord();
+    if (hitsPauseList()) {
+      flaggedPause = true;
+      setPlaying(false);
+      return;
+    }
+    const d = delayFor(tokens[idx]);
+    if (idx >= tokens.length - 1) { setPlaying(false); toast('End of document'); return; }
+    timer = setTimeout(() => { idx++; stepLoop(); }, d);
+  }
+
+  function setPlaying(v) {
+    playing = v;
+    clearTimeout(timer);
+    $('#rsvp-play').textContent = playing ? '❚❚' : '▶';
+    $('#rsvp-flag').classList.toggle('hidden', !(flaggedPause && !playing));
+    if (playing) {
+      flaggedPause = false;
+      $('#rsvp-context').classList.add('hidden');
+      if (idx >= tokens.length - 1) idx = 0;
+      stepLoop();
+    } else {
+      showContext();
+    }
+  }
+
+  /* Original-text context around the current word, shown while paused. */
+  function showContext() {
+    if (!tokens.length) return;
+    const box = $('#rsvp-context');
+    const a = Math.max(0, idx - 30), b = Math.min(tokens.length, idx + 31);
+    const parts = [];
+    if (tokens[idx].page) parts.push(`<span class="ctx-page">page ${tokens[idx].page} of the PDF</span>`);
+    const words = [];
+    for (let k = a; k < b; k++) {
+      const safe = tokens[k].w.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+      words.push(k === idx ? `<mark>${safe}</mark>` : safe);
+    }
+    parts.push((a > 0 ? '… ' : '') + words.join(' ') + (b < tokens.length ? ' …' : ''));
+    box.innerHTML = parts.join('');
+    box.classList.remove('hidden');
+    const m = box.querySelector('mark');
+    if (m) m.scrollIntoView({ block: 'center' });
+  }
+
+  function seek(delta) {
+    idx = Math.min(tokens.length - 1, Math.max(0, idx + delta));
+    showWord();
+    if (!playing) showContext();
+  }
+  function updateWpmUI() { $('#rsvp-wpm').textContent = state.wpm + ' wpm'; }
+  function nudgeWpm(d) {
+    state.wpm = Math.min(900, Math.max(100, state.wpm + d));
+    persist(); updateWpmUI(); renderDocs();
+  }
+
+  /* ---- imports ---- */
+  async function importPdf(file) {
+    toast('Extracting text from the PDF…', 6000);
+    try {
+      await ensurePdfJs();
+      const data = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data }).promise;
+      let text = '';
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page = await pdf.getPage(p);
+        const tc = await page.getTextContent();
+        text += tc.items.map(it => it.str).join(' ').replace(/\s+/g, ' ').trim();
+        if (p < pdf.numPages) text += '\f';
+      }
+      if (!text.replace(/\f/g, '').trim()) {
+        toast('No selectable text found. Scanned PDFs need OCR, which this app does not do.');
+        return;
+      }
+      addDoc(file.name.replace(/\.pdf$/i, ''), text, true);
+      toast(`Imported ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}`);
+    } catch {
+      toast('Could not read that PDF (internet is needed once to load the PDF engine).');
+    }
+  }
+
+  /* ---- wiring ---- */
+  $('#reader-back').addEventListener('click', () => { showView('library'); renderLibrary(); });
+  $('#rsvp-exit').addEventListener('click', () => {
+    setPlaying(false);
+    $('#reader-stage').classList.add('hidden');
+    $('#reader-home').classList.remove('hidden');
+    renderDocs();
+  });
+  $('#rsvp-play').addEventListener('click', () => setPlaying(!playing));
+  $('#rsvp-box').addEventListener('click', () => setPlaying(!playing));
+  $('#rsvp-restart').addEventListener('click', () => { idx = 0; setPlaying(false); showWord(); });
+  $('#rsvp-back').addEventListener('click', () => seek(-10));
+  $('#rsvp-fwd').addEventListener('click', () => seek(10));
+  $('#rsvp-slower').addEventListener('click', () => nudgeWpm(-25));
+  $('#rsvp-faster').addEventListener('click', () => nudgeWpm(25));
+  $('#rsvp-scrub').addEventListener('input', (e) => {
+    setPlaying(false);
+    idx = Number(e.target.value);
+    showWord(); showContext();
+  });
+
+  $('#reader-pausewords').value = state.pauseWords;
+  $('#reader-pausewords').addEventListener('input', (e) => { state.pauseWords = e.target.value; persist(); });
+
+  $('#reader-import-pdf').addEventListener('click', () => $('#reader-file-pdf').click());
+  $('#reader-file-pdf').addEventListener('change', async (e) => {
+    if (e.target.files[0]) await importPdf(e.target.files[0]);
+    e.target.value = '';
+  });
+  $('#reader-import-txt').addEventListener('click', () => $('#reader-file-txt').click());
+  $('#reader-file-txt').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (f) addDoc(f.name.replace(/\.txt$/i, ''), (await f.text()).replace(/\r\n?/g, '\n'));
+    e.target.value = '';
+  });
+  $('#reader-from-lib').addEventListener('click', () => {
+    if (!scripts.length) { toast('The script library is empty.'); return; }
+    const names = scripts.map((s, i) => `${i + 1}. ${s.title}`).join('\n');
+    const raw = prompt('Copy which script into the reader?\n\n' + names, '1');
+    if (raw === null) return;
+    const s = scripts[parseInt(raw, 10) - 1];
+    if (!s) { toast('No script with that number.'); return; }
+    addDoc(s.title, s.body);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ($('#view-reader').classList.contains('hidden')) return;
+    if ($('#reader-stage').classList.contains('hidden')) return;
+    if (e.target.matches('input, textarea')) return;
+    if (e.key === ' ')            { e.preventDefault(); setPlaying(!playing); }
+    else if (e.key === 'ArrowLeft')  { e.preventDefault(); seek(-10); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); seek(10); }
+    else if (e.key === 'ArrowUp')    { e.preventDefault(); nudgeWpm(25); }
+    else if (e.key === 'ArrowDown')  { e.preventDefault(); nudgeWpm(-25); }
+  });
+
+  return {
+    open() { renderDocs(); updateWpmUI(); showView('reader'); },
+    stop() { setPlaying(false); },
+  };
+})();
+
+$('#btn-reader').addEventListener('click', () => reader.open());
+
+/* --------------------------------------------------------- 13. Settings wiring */
 
 function bindRange(id, key, after) {
   const el = $(id);
@@ -913,7 +1414,7 @@ $('#library-empty').addEventListener('click', (e) => {
   if (e.target.dataset.action === 'import') openSheet('#sheet-import');
 });
 
-/* ------------------------------------------------------------------ 13. Init */
+/* ------------------------------------------------------------------ 14. Init */
 
 (function init() {
   applyVisualSettings();

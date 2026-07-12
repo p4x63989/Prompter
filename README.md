@@ -51,9 +51,37 @@ iPadOS Safari has no SpeechRecognition API, so this is deliberately not word tra
 
 - On the iPad: tap **Remote**, which shows a QR code and a 6-character code.
 - On the phone: scan the QR (it opens the same site with `?remote=CODE`), or open the site manually and type the code.
-- The remote can play/pause, nudge speed, jump between scripts, and restart.
+- The remote can play/pause, nudge speed, scroll the text up and down manually, toggle voice pause, jump between scripts, and restart.
+- Voice pause note: iPadOS only shows the microphone permission prompt after a local tap, so grant mic access once by tapping the Voice button on the iPad itself; after that the remote can toggle it freely.
 
 The remote relays tiny JSON messages through a public MQTT broker over WebSocket (broker.emqx.io), because a static host cannot run its own WebSocket server. Both devices therefore need internet while the remote is in use; everything else in the app is fully offline. Messages contain only commands and the script title, never the script text. If you prefer your own relay, change the `BROKER` constant in `main.js` to any MQTT-over-WSS endpoint.
+
+## Manage the library from a computer
+
+Open the site on the computer (or scan the same QR) and enter the pairing code: the controller page has two tabs, **Remote** and **Library**. The Library tab is a live mirror of the iPad's script library. You can create, edit, rename, re-speed, reorder, delete, and even load a script into the prompter, all while the iPad keeps prompting and the phone keeps its remote. The iPad holds the master copy; script text is AES-GCM encrypted with a key derived from the pairing code before it crosses the public relay, so the relay only ever sees ciphertext. If the loaded script is edited mid-read, the iPad refreshes it in place without losing the scroll position.
+
+The Remote tab works on the computer too, with keyboard shortcuts: space play-pause, arrows for speed and script switching, R to restart.
+
+## Speed reader (RSVP)
+
+A separate function from the teleprompter, opened with the **Reader** button. It shows one word at a time, spreeder-style, with the pivot letter fixed under two amber guides. Delays stretch automatically for commas, sentence ends, paragraph breaks, and long words.
+
+- **Import PDF**: text is extracted client-side (pdf.js, loaded once from a CDN and then cached offline). Scanned image-only PDFs are detected and rejected with a clear message, since there is no OCR.
+- **Import .txt** or copy a script over from the teleprompter library.
+- **Pause words**: a comma-separated list of words or multi-word phrases (e.g. `figure, table 3, see chart`). When one completes on screen, the reader hard-stops and opens a context panel showing the surrounding original text, with the PDF page number, so you can check the actual figure before tapping play to continue.
+- Controls: play/pause (tap the word box or space), ±25 wpm, back/forward 10 words, restart, and a scrub bar. Pausing at any point also shows the context panel. Reader speed is independent from teleprompter speeds (100 to 900 wpm).
+
+## Per-script reading speed
+
+Every script carries its own WPM. The import dialog asks which speed to assign to the whole batch, the +/- controls in the prompter adjust the loaded script's speed and remember it, and the library shows each script's speed in its estimate. Scripts without their own speed fall back to the default (140 wpm).
+
+## Bulk actions
+
+Tap **Select** in the library to enter selection mode: tick individual scripts or use **Select all**, then **Delete** (with confirmation, including delete-all) or **Set speed** to assign one WPM to every selected script at once.
+
+## Manual scrolling on the iPad
+
+Drag the text up or down with one finger anywhere on the prompter screen. Auto-scroll holds while your finger is down and resumes when you let go. Short taps still hit the tap zones.
 
 ## Bluetooth page-turner pedals
 
