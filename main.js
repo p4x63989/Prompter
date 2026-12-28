@@ -741,8 +741,8 @@ $('#countdown').addEventListener('click', () => prompter.toggle()); // tap the 3
  * pairing code, so no server of your own is needed and the app can still
  * be hosted on plain static hosting like GitHub Pages. Every message is
  * encrypted with a key from that code (see pairing.js) and never retained.
- * The mqtt.js and QR libraries load lazily from a CDN only when pairing
- * is opened; the service worker caches them after first use.
+ * The mqtt.js and QR libraries load lazily from vendor/ only when pairing
+ * is opened.
  * Note: the remote needs internet on both devices. Everything else in
  * the app works fully offline.
  */
@@ -756,10 +756,10 @@ function loadScriptTag(src) {
   });
 }
 async function ensureMqtt() {
-  if (!window.mqtt) await loadScriptTag('https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js');
+  if (!window.mqtt) await loadScriptTag('vendor/mqtt.min.js');
 }
 async function ensureQR() {
-  if (!window.QRCode) await loadScriptTag('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js');
+  if (!window.QRCode) await loadScriptTag('vendor/qrcode.min.js');
 }
 
 /* --- host side (the iPad) --- */

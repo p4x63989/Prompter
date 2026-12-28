@@ -10,6 +10,7 @@ A voice-aware teleprompter for iPadOS Safari. No native app, no Xcode, no develo
 | `style.css` | All styling |
 | `main.js` | App logic, organized in labeled sections |
 | `pairing.js` | Pairing code and encryption for the phone remote |
+| `vendor/` | The two outside libraries the phone remote uses, kept here |
 | `tests/` | Checks, run with `node --test tests/*.test.js` |
 | `manifest.json` | PWA manifest |
 | `sw.js` | Service worker (offline support) |
