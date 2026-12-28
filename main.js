@@ -147,7 +147,7 @@ function renderLibrary() {
         <div class="script-title"></div>
         <div class="script-meta">${words} words · ~${fmtDuration(words, wpm)} at ${wpm} wpm</div>
       </div>
-      <div class="script-actions" ${selectMode ? 'style="display:none"' : ''}>
+      <div class="script-actions${selectMode ? ' hidden' : ''}">
         <button class="icon-btn" data-act="rename" title="Rename">Aa</button>
         <button class="icon-btn" data-act="edit"   title="Edit text">✎</button>
         <button class="icon-btn" data-act="up"     title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>

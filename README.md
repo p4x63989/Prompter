@@ -56,7 +56,7 @@ iPadOS Safari has no SpeechRecognition API, so this is deliberately not word tra
 - On the phone: scan the QR (it opens the same site with `#remote=CODE`), or open the site with `?remote` at the end and type the code.
 - The remote can play/pause, nudge speed, jump between scripts, and restart.
 
-The remote relays tiny JSON messages through a public MQTT broker over WebSocket (broker.emqx.io), because a static host cannot run its own WebSocket server. Both devices therefore need internet while the remote is in use; everything else in the app is fully offline. Messages contain only commands and the script title, never the script text. They are encrypted with a key made from the code, and the relay is told not to keep them. If you prefer your own relay, change the `BROKER` constant in `main.js` to any MQTT-over-WSS endpoint.
+The remote relays tiny JSON messages through a public MQTT broker over WebSocket (broker.emqx.io), because a static host cannot run its own WebSocket server. Both devices therefore need internet while the remote is in use; everything else in the app is fully offline. Messages contain only commands and the script title, never the script text. They are encrypted with a key made from the code, and the relay is told not to keep them. If you prefer your own relay, change the `BROKER` constant in `main.js` to any MQTT-over-WSS endpoint, and the address in the Content-Security-Policy of `index.html`.
 
 ## Bluetooth page-turner pedals
 
