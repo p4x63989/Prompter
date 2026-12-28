@@ -9,6 +9,8 @@ A voice-aware teleprompter for iPadOS Safari. No native app, no Xcode, no develo
 | `index.html` | App shell: library, editor, prompter, phone remote, settings |
 | `style.css` | All styling |
 | `main.js` | App logic, organized in labeled sections |
+| `pairing.js` | Pairing code and encryption for the phone remote |
+| `tests/` | Checks, run with `node --test tests/*.test.js` |
 | `manifest.json` | PWA manifest |
 | `sw.js` | Service worker (offline support) |
 | `icons/` | Home Screen icons |
@@ -49,11 +51,11 @@ iPadOS Safari has no SpeechRecognition API, so this is deliberately not word tra
 
 ## Phone remote
 
-- On the iPad: tap **Remote**, which shows a QR code and a 6-character code.
-- On the phone: scan the QR (it opens the same site with `?remote=CODE`), or open the site manually and type the code.
+- On the iPad: tap **Remote**, which shows a QR code and a 26-character code.
+- On the phone: scan the QR (it opens the same site with `#remote=CODE`), or open the site with `?remote` at the end and type the code.
 - The remote can play/pause, nudge speed, jump between scripts, and restart.
 
-The remote relays tiny JSON messages through a public MQTT broker over WebSocket (broker.emqx.io), because a static host cannot run its own WebSocket server. Both devices therefore need internet while the remote is in use; everything else in the app is fully offline. Messages contain only commands and the script title, never the script text. If you prefer your own relay, change the `BROKER` constant in `main.js` to any MQTT-over-WSS endpoint.
+The remote relays tiny JSON messages through a public MQTT broker over WebSocket (broker.emqx.io), because a static host cannot run its own WebSocket server. Both devices therefore need internet while the remote is in use; everything else in the app is fully offline. Messages contain only commands and the script title, never the script text. They are encrypted with a key made from the code, and the relay is told not to keep them. If you prefer your own relay, change the `BROKER` constant in `main.js` to any MQTT-over-WSS endpoint.
 
 ## Bluetooth page-turner pedals
 
