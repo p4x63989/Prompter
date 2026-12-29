@@ -6,7 +6,7 @@
      If BROKER changes in main.js, change connect-src too. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://broker.emqx.io:8084; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cue · Teleprompter</title>
 
 <!-- PWA -->
@@ -170,6 +170,7 @@
       <button class="rbtn" id="r-voice">🎙 Voice pause: off</button>
       <button class="rbtn" id="r-restart">⟲ Restart script</button>
     </div>
+    <p class="muted small">The remote sends its messages through EMQX, a public relay run by another company. EMQX receives the IP address of both devices. The messages and the script title are encrypted, so EMQX cannot read them.</p>
   </main>
 </section>
 
@@ -220,6 +221,9 @@
       Space / Enter / PgDn · play-pause &nbsp; PgUp · restart<br>
       ↑ ↓ · speed &nbsp; ← → · previous / next script
     </p>
+
+    <h3>Storage</h3>
+    <p class="muted small">Your scripts and settings are stored only in this browser, so they are here when you come back. Clearing the browser data deletes them.</p>
   </div>
 </div>
 
@@ -233,6 +237,7 @@
       <button class="btn ghost" data-close>Done</button>
     </header>
     <p class="muted">Scan the QR code with your phone camera, or open the link below on the phone. Both devices need an internet connection while the remote is in use.</p>
+    <p class="muted small">The remote sends its messages through EMQX, a public relay run by another company. EMQX receives the IP address of both devices. The messages and the script title are encrypted, so EMQX cannot read them.</p>
     <div id="qr" class="qr"></div>
     <div class="pair-code mono" id="pair-code">······</div>
     <div class="mono muted small" id="pair-url"></div>
