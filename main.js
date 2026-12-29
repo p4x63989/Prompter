@@ -147,7 +147,7 @@ function renderLibrary() {
         <div class="script-title"></div>
         <div class="script-meta">${words} words · ~${fmtDuration(words, wpm)} at ${wpm} wpm</div>
       </div>
-      <div class="script-actions" ${selectMode ? 'style="display:none"' : ''}>
+      <div class="script-actions${selectMode ? ' hidden' : ''}">
         <button class="icon-btn" data-act="rename" title="Rename">Aa</button>
         <button class="icon-btn" data-act="edit"   title="Edit text">✎</button>
         <button class="icon-btn" data-act="up"     title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -737,16 +737,16 @@ $('#countdown').addEventListener('click', () => prompter.toggle()); // tap the 3
 
 /*
  * The remote runs over MQTT-over-WebSocket through a public broker
- * (broker.emqx.io). Both devices join a topic derived from a random
- * 6-character pairing code, so no server of your own is needed and the
- * app can still be hosted on plain static hosting like GitHub Pages.
- * The mqtt.js and QR libraries load lazily from a CDN only when pairing
- * is opened; the service worker caches them after first use.
+ * (broker.emqx.io). Both devices join a topic derived from a long random
+ * pairing code, so no server of your own is needed and the app can still
+ * be hosted on plain static hosting like GitHub Pages. Every message is
+ * encrypted with a key from that code (see pairing.js) and never retained.
+ * The mqtt.js and QR libraries load lazily from vendor/ only when pairing
+ * is opened.
  * Note: the remote needs internet on both devices. Everything else in
  * the app works fully offline.
  */
 const BROKER = 'wss://broker.emqx.io:8084/mqtt';
-const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 function loadScriptTag(src) {
   return new Promise((res, rej) => {
@@ -756,22 +756,25 @@ function loadScriptTag(src) {
   });
 }
 async function ensureMqtt() {
-  if (!window.mqtt) await loadScriptTag('https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js');
+  if (!window.mqtt) await loadScriptTag('vendor/mqtt.min.js');
 }
 async function ensureQR() {
-  if (!window.QRCode) await loadScriptTag('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js');
+  if (!window.QRCode) await loadScriptTag('vendor/qrcode.min.js');
 }
 
 /* --- host side (the iPad) --- */
 const remoteHost = (() => {
-  let client = null, code = null;
+  let client = null, channel = null;
+  const sendInOrder = inOrder(), readInOrder = inOrder();
 
   async function open() {
     openSheet('#sheet-pair');
     if (client) return; // already paired this session
-    code = Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
-    $('#pair-code').textContent = code;
-    const url = location.origin + location.pathname + '?remote=' + code;
+    if (!crypto.subtle) { $('#pair-status').textContent = 'the remote needs HTTPS'; return; }
+    const code = makePairingCode();
+    $('#pair-code').textContent = formatPairingCode(code);
+    // After the #, so the browser never sends the code to the web host.
+    const url = location.origin + location.pathname + '#remote=' + code;
     $('#pair-url').textContent = url;
     $('#pair-status').textContent = 'connecting to relay…';
 
@@ -782,15 +785,17 @@ const remoteHost = (() => {
     } catch { $('#qr').textContent = 'QR unavailable offline'; }
 
     try {
+      channel = await openPairingChannel(code);
       await ensureMqtt();
       client = mqtt.connect(BROKER, { clientId: 'cue_host_' + uid(), clean: true });
       client.on('connect', () => {
-        client.subscribe(`cueprompt/${code}/cmd`);
+        client.subscribe(channel.cmdTopic);
         $('#pair-status').textContent = 'ready · waiting for the phone';
         publishState();
       });
-      client.on('message', async (_t, payload) => {
-        let msg; try { msg = JSON.parse(payload.toString()); } catch { return; }
+      client.on('message', (topic, payload) => readInOrder(async () => {
+        const msg = await channel.open(topic, payload);
+        if (!msg) return;
         if (msg.t === 'hello')   { $('#pair-status').textContent = 'phone connected ✓'; toast('Remote connected'); publishState(); }
         if (msg.t === 'toggle')  prompter.toggle();
         if (msg.t === 'speed')   prompter.nudgeSpeed(msg.v);
@@ -802,10 +807,10 @@ const remoteHost = (() => {
           // Note: if mic permission was never granted, iPadOS may require
           // one local tap on the Voice button first; after that, the remote
           // can toggle it freely.
-          await voice.toggle();
-          publishState();
+          // Not awaited: a permission prompt must not hold up other commands.
+          voice.toggle().then(publishState);
         }
-      });
+      }));
       client.on('error', () => { $('#pair-status').textContent = 'relay connection failed (internet needed)'; });
     } catch {
       $('#pair-status').textContent = 'could not load the relay library (internet needed once)';
@@ -815,9 +820,8 @@ const remoteHost = (() => {
   function publishState() {
     if (!client || !client.connected) return;
     const s = scriptById(settings.lastScriptId);
-    client.publish(`cueprompt/${code}/state`, JSON.stringify({
-      title: s ? s.title : '', wpm: prompter.wpm, playing: prompter.playing, voice: voice.enabled,
-    }), { retain: true });
+    const state = { title: s ? s.title : '', wpm: prompter.wpm, playing: prompter.playing, voice: voice.enabled };
+    sendInOrder(async () => client.publish(channel.stateTopic, await channel.seal(channel.stateTopic, state)));
   }
 
   return { open, publishState };
@@ -829,33 +833,38 @@ $('#btn-pair').addEventListener('click', () => remoteHost.open());
 async function startRemote(prefillCode) {
   showView('remote');
   const codeInput = $('#remote-code');
-  if (prefillCode) codeInput.value = prefillCode;
+  if (prefillCode) codeInput.value = formatPairingCode(prefillCode);
 
   async function connect() {
-    const code = codeInput.value.trim().toUpperCase();
-    if (code.length !== 6) { toast('Enter the 6-character code.'); return; }
+    const code = normalizePairingCode(codeInput.value);
+    if (!code) { toast(`Enter the full ${CODE_LENGTH}-character code.`); return; }
+    if (!crypto.subtle) { $('#remote-status').textContent = 'offline'; toast('The remote needs HTTPS.'); return; }
     $('#remote-status').textContent = 'connecting…';
     try { await ensureMqtt(); }
     catch { $('#remote-status').textContent = 'offline'; toast('Internet is needed for the remote.'); return; }
 
+    const channel = await openPairingChannel(code);
+    const sendInOrder = inOrder(), readInOrder = inOrder();
     const client = mqtt.connect(BROKER, { clientId: 'cue_rem_' + uid(), clean: true });
-    const send = (t, v) => client.publish(`cueprompt/${code}/cmd`, JSON.stringify({ t, v }));
+    const send = (t, v) => sendInOrder(async () =>
+      client.publish(channel.cmdTopic, await channel.seal(channel.cmdTopic, { t, v })));
 
     client.on('connect', () => {
-      client.subscribe(`cueprompt/${code}/state`);
+      client.subscribe(channel.stateTopic);
       send('hello');
       $('#remote-status').textContent = 'connected';
       $('#remote-pairing').classList.add('hidden');
       $('#remote-controls').classList.remove('hidden');
     });
-    client.on('message', (_t, payload) => {
-      let st; try { st = JSON.parse(payload.toString()); } catch { return; }
+    client.on('message', (topic, payload) => readInOrder(async () => {
+      const st = await channel.open(topic, payload);
+      if (!st) return;
       $('#remote-title').textContent = st.title || 'No script loaded';
       $('#remote-wpm').textContent = `${st.wpm} wpm · ${st.playing ? 'playing' : 'paused'} · voice ${st.voice ? 'on' : 'off'}`;
       $('#r-toggle').textContent = st.playing ? '❚❚ Pause' : '▶ Play';
       $('#r-voice').textContent = st.voice ? '🎙 Voice pause: on' : '🎙 Voice pause: off';
       $('#r-voice').classList.toggle('primary', !!st.voice);
-    });
+    }));
     client.on('close', () => { $('#remote-status').textContent = 'reconnecting…'; });
 
     $('#r-toggle').onclick  = () => send('toggle');
@@ -918,10 +927,10 @@ $('#library-empty').addEventListener('click', (e) => {
 (function init() {
   applyVisualSettings();
 
-  const params = new URLSearchParams(location.search);
-  if (params.has('remote')) {
-    const c = params.get('remote');
-    startRemote(c && c.length === 6 ? c : '');
+  const hash = new URLSearchParams(location.hash.slice(1));
+  window.addEventListener('hashchange', () => location.reload()); // a new pairing link in the same tab
+  if (hash.has('remote') || new URLSearchParams(location.search).has('remote')) {
+    startRemote(normalizePairingCode(hash.get('remote')));
   } else {
     if (!scripts.length) {
       scripts.push({

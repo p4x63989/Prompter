@@ -218,14 +218,14 @@ input,textarea{ -webkit-user-select:text;user-select:text }
   font-size:13px;white-space:pre-wrap;color:var(--ink)}
 
 .qr{display:flex;justify-content:center;padding:16px;background:#fff;border-radius:14px;margin:14px auto;width:fit-content;min-height:120px}
-.pair-code{font-size:40px;letter-spacing:.28em;text-align:center;color:var(--cue);margin:6px 0 10px}
+.pair-code{font-size:22px;letter-spacing:.06em;text-align:center;color:var(--cue);margin:6px 0 10px}
 #pair-url,#pair-status{text-align:center;word-break:break-all}
 
 /* ---------- remote ---------- */
 .remote-wrap{flex:1;max-width:480px;width:100%;margin:0 auto;padding:20px;display:flex;flex-direction:column;gap:16px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
 .code-input{
-  width:100%;font-size:34px;letter-spacing:.3em;text-align:center;text-transform:uppercase;
+  width:100%;font-size:16px;letter-spacing:0;text-align:center;text-transform:uppercase;
   background:var(--panel-2);border:1px solid var(--line);border-radius:12px;color:var(--ink);
   padding:12px;margin:14px 0;outline:none;
 }

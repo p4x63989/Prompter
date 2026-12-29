@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<!-- blob: worker and data: image are for the relay library's timer and the QR code.
+     If BROKER changes in main.js, change connect-src too. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://broker.emqx.io:8084; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Cue · Teleprompter</title>
 
@@ -140,8 +144,8 @@
   <main class="remote-wrap">
     <div id="remote-pairing" class="panel">
       <h2>Pair with the iPad</h2>
-      <p class="muted">Enter the 6-character code shown on the teleprompter.</p>
-      <input id="remote-code" class="code-input mono" maxlength="6" autocapitalize="characters" autocomplete="off" placeholder="ABC123">
+      <p class="muted">Enter the code shown on the teleprompter.</p>
+      <input id="remote-code" class="code-input mono" maxlength="40" autocapitalize="characters" autocomplete="off" placeholder="ABCD EFGH …">
       <button class="btn primary wide" id="remote-connect">Connect</button>
     </div>
     <div id="remote-controls" class="hidden">
@@ -228,7 +232,7 @@
       <h2>Phone remote</h2>
       <button class="btn ghost" data-close>Done</button>
     </header>
-    <p class="muted">Scan the QR code with your phone camera, or open this page on the phone and enter the code. Both devices need an internet connection while the remote is in use.</p>
+    <p class="muted">Scan the QR code with your phone camera, or open the link below on the phone. Both devices need an internet connection while the remote is in use.</p>
     <div id="qr" class="qr"></div>
     <div class="pair-code mono" id="pair-code">······</div>
     <div class="mono muted small" id="pair-url"></div>
@@ -265,6 +269,7 @@ Second script text...</pre>
 
 <div id="toast" class="toast hidden"></div>
 
+<script src="pairing.js"></script>
 <script src="main.js"></script>
 </body>
 </html>
