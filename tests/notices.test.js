@@ -14,3 +14,9 @@ test('both sides of the remote name the relay and what it receives', () => {
   assert.match(between(html, 'id="sheet-pair"', 'id="sheet-import"'), notice);
   assert.match(between(html, 'id="view-remote"', '</section>'), notice);
 });
+
+test('Settings says what is stored in the browser', () => {
+  const settings = between(read('index.html'), 'id="sheet-settings"', 'id="sheet-pair"');
+  assert.match(settings, /Your scripts and settings are stored only in this browser/);
+  assert.match(settings, /Clearing the browser data deletes them/);
+});
